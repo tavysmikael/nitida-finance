@@ -7,8 +7,9 @@ import { clearData, confirmImport, readEntries, undoLatest, type Mode, type Prev
 import { chooseStatement, exportData, prepare } from '../src/files';
 import { kinds, summarize, type Entry, type Kind } from '../src/finance';
 import { demoStatement } from '../src/statements';
-import { AccountsPanel, EntryPanel, LinkPanel, PlanningPanel, Upcoming, type WorkspaceUI } from '../src/workspace-ui';
+import { AccountsPanel, EntryPanel, LinkPanel, PlanningPanel, SpendingBreakdown, Upcoming, type WorkspaceUI } from '../src/workspace-ui';
 import { readWorkspace } from '../src/workspace';
+import { ConnectionsPanel } from '../src/connections-ui';
 
 const tabs = ['Visão geral', 'Movimentações', 'Planejamento', 'Contas'] as const;
 type Tab = typeof tabs[number];
@@ -44,6 +45,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [workspace, setWorkspace] = useState<Awaited<ReturnType<typeof readWorkspace>>>({ accounts: [], plans: [], rules: [] });
   const [editor, setEditor] = useState<StoredEntry | 'new'>();
+  const [showConnections, setShowConnections] = useState(false);
   const [monthOverride, setMonthOverride] = useState<string>();
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
 
@@ -125,15 +127,13 @@ export default function Home() {
     setMonthOverride(new Date(Date.UTC(year, current - 1 + offset, 1)).toISOString().slice(0, 7));
   }
   const workspaceUI: WorkspaceUI = { copy, button, card, money, run: perform, colors, busy };
-  function list(rows: Entry[], displayCents = (entry: Entry) => entry.cents, editable = false) {
+  function list(rows: StoredEntry[], displayCents = (entry: StoredEntry) => entry.cents, editable = false) {
     if (!rows.length) return copy('Nenhum lançamento neste recorte.', true);
-    return rows.map((entry, index) => (
-      <View key={'id' in entry ? String(entry.id) : index}
-        testID={'id' in entry ? 'entry-' + String(entry.id) : undefined} style={[styles.row, { borderColor: colors.line }]}>
+    return rows.map((entry) => (
+      <View key={entry.id} testID={'entry-' + entry.id} style={[styles.row, { borderColor: colors.line }]}>
         <View style={styles.flex}>{copy(entry.description)}{copy(dateLabel(entry.date) + ' · ' + labels[entry.kind], true)}</View>
         {copy(money(displayCents(entry)))}
-        {editable && 'id' in entry && entry.kind !== 'transferencia' &&
-          button('Editar', () => setEditor(entry as StoredEntry))}
+        {editable && entry.kind !== 'transferencia' && button('Editar', () => setEditor(entry))}
       </View>
     ));
   }
@@ -210,6 +210,10 @@ export default function Home() {
             setTab('Visão geral');
             setNotice(selected.length + ' lançamentos importados.');
           }), true, busy || !selected.length || invalidKind)}
+        </> : showConnections && mode === 'demo' ? <>
+          {button('Voltar para Contas', () => setShowConnections(false))}
+          {title('Open Finance simulado')}
+          <ConnectionsPanel ui={workspaceUI} reload={reload} />
         </> : editor ? <>
           {title(editor === 'new' ? 'Nova movimentação' : 'Editar movimentação')}
           <EntryPanel ui={workspaceUI} accounts={workspace.accounts} mode={mode} today={dateToday}
@@ -223,6 +227,7 @@ export default function Home() {
               ? ' · despesas e compras, menos estornos. Exclui transferências e pagamentos de fatura.'
               : ' · apenas lançamentos classificados como receita.'), true)}
           {card(list(items[detail], detail === 'expense' ? (entry) => -entry.cents : undefined))}
+          {detail === 'expense' && <SpendingBreakdown ui={workspaceUI} entries={totals.expenseItems} accent={colors.accent} />}
         </> : <>
           {title(tab)}
           {tab === 'Visão geral' && <>
@@ -255,6 +260,7 @@ export default function Home() {
           {tab === 'Planejamento' && <PlanningPanel ui={workspaceUI} mode={mode} plans={workspace.plans}
             entries={entries} month={month} today={dateToday} reload={reload} />}
           {tab === 'Contas' && <>
+            {mode === 'demo' && button('Open Finance simulado', () => setShowConnections(true))}
             {card(<>
               {copy('Conta de destino')}
               {mode === 'demo' && copy('Use somente arquivos fictícios nesta base.', true)}
@@ -274,7 +280,9 @@ export default function Home() {
             ]))}
             {button('Exportar dados locais', () => Alert.alert('Exportar dados?', 'O arquivo pode conter informações financeiras. Escolha com cuidado onde salvar ou compartilhar.', [
               { text: 'Cancelar', style: 'cancel' },
-              { text: 'Exportar', onPress: () => void perform(() => exportData(mode)) },
+              { text: 'Exportar', onPress: () => void perform(async () => {
+                if (await exportData(mode)) setNotice('Exportação salva na pasta selecionada.');
+              }) },
             ]))}
             {button('Excluir dados desta base', () => Alert.alert('Excluir todos os lançamentos?', 'A outra base e as cópias exportadas não serão alteradas.', [
               { text: 'Cancelar', style: 'cancel' },
@@ -288,7 +296,7 @@ export default function Home() {
           </>}
         </>}
       </ScrollView>
-      {!preview && !detail && !editor && <View style={[styles.tabs, { borderColor: colors.line }]}>
+      {!preview && !detail && !editor && !showConnections && <View style={[styles.tabs, { borderColor: colors.line }]}>
         {tabs.map((name) => (
           <Pressable key={name} onPress={() => setTab(name)} disabled={busy} accessibilityRole="tab"
             accessibilityState={{ selected: tab === name, disabled: busy }} style={styles.tab}>

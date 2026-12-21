@@ -230,3 +230,26 @@ export function Upcoming({ ui, plans, entries, today }: {
     </>)}
   </>;
 }
+
+export function SpendingBreakdown({ ui, entries, accent }: {
+  ui: WorkspaceUI; entries: LedgerEntry[]; accent: string;
+}) {
+  const groups = new Map<string, number>();
+  for (const entry of entries) {
+    const category = entry.category || 'Sem categoria';
+    groups.set(category, (groups.get(category) ?? 0) - entry.cents);
+  }
+  if (!groups.size) return null;
+  const limit = Math.max(1, ...Array.from(groups.values(), Math.abs));
+  return ui.card(<>
+    {ui.copy('Despesas por categoria', true)}
+    {[...groups.entries()].sort(([, left], [, right]) => right - left).map(([category, cents]) => (
+      <View key={category} style={{ gap: 3 }}>
+        {ui.copy(category + ' · ' + ui.money(cents))}
+        {!ui.money(cents).includes('•') && <View accessibilityElementsHidden importantForAccessibility="no"
+          style={{ height: 4, borderRadius: 2, backgroundColor: accent, opacity: cents < 0 ? 0.42 : 1,
+            width: (Math.abs(cents) / limit * 100) + '%' }} />}
+      </View>
+    ))}
+  </>);
+}

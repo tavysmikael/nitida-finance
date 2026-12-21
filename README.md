@@ -42,3 +42,21 @@ Em **Contas**, cadastre contas e cartões com dias de fechamento e vencimento. A
 O cenário adicional pode ser reproduzido na demonstração: cadastre **Reserva** e **Cartão fictício** (fecha dia 20, vence dia 5). Lance R$ 360,00 em 3 parcelas em 20/12/2026, um estorno de R$ 30,00 para a fatura de 05/01/2027 e um pagamento de R$ 90,00 para a mesma fatura. A primeira fatura é liquidada; as próximas ficam em R$ 120,00. Em contas diferentes, registre ou associe a transferência sintética de R$ 500,00. Esse cenário também roda como teste de integração; para evitar somar o cenário manual ao cenário inicial, desfaça o lote inicial ou use uma demonstração sem lançamentos.
 
 Em **Planejamento**, orçamentos por categoria comparam o limite ao gasto do mês. Metas e compromissos são registros de planejamento e não alteram saldo realizado. Investimentos são posições manuais com data e origem, sem cotações, custódia ou recomendações. Categorias podem ser corrigidas em um lançamento; a regra para transações futuras usa a descrição exata normalizada. Sem regra pessoal, as sugestões mostram a categoria inferida por palavra na descrição. O botão de ocultar valores não protege nem altera os dados persistidos ou exportados.
+
+## Open Finance simulado
+
+Na **Demonstração → Contas → Open Finance simulado**, escolha Banco Ipê ou Cooperativa Horizonte (ambas fictícias), marque **Contas** e/ou **Movimentações** e indique o prazo de 1, 7 ou 30 dias. A autorização ainda não importa nada. Toque em **Atualizar dados simulados** para gerar os dados locais. A atualização repetida não duplica os registros. Use **Simular expiração** para testar a passagem do prazo sem alterar o relógio; ou **Revogar autorização simulada**. As duas ações bloqueiam novas atualizações e preservam os registros já importados. **Remover dados fictícios importados** é uma ação separada e não altera a autorização. Não há consultas de rede, coleta de credenciais nem simulação na base pessoal.
+
+Para uma futura integração **real**, comece pela documentação oficial do [Banco Central do Brasil](https://www.bcb.gov.br/estabilidadefinanceira/openfinance) e pelos [padrões do Open Finance Brasil](https://openfinancebrasil.atlassian.net/wiki/spaces/OF). Trabalhe com participante autorizado; valide papéis e obrigações, escopos e trilha de consentimento, revogação e retenção, interoperabilidade, testes e certificações exigíveis. Essas decisões ficam fora do app e exigem análise regulatória, contratual, de segurança e de privacidade antes de implementar.
+
+### Teste de interface iOS
+
+Em um simulador de teste com instalação nova (base de demonstração vazia), rode `npx expo prebuild --platform ios` e instale os pods. Com a gem `xcodeproj` disponível no Ruby (dependência do CocoaPods), rode `ruby tests/ios/configure.rb`. Execute:
+
+```sh
+xcodebuild test -workspace ios/Nitida.xcworkspace -scheme Nitida \
+  -configuration Release -destination 'platform=iOS Simulator,name=iPhone 18 Pro' \
+  -parallel-testing-enabled NO -resultBundlePath /tmp/nitida-ui.xcresult
+```
+
+O teste automatizado usa o bundle de produção embarcado, sem Metro. Para execução manual final, confirme também seletor de arquivos, exportação pela folha de compartilhamento, modo avião, tema e tamanho de fonte. Use somente os extratos fictícios nas capturas.

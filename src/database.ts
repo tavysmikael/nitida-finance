@@ -103,7 +103,7 @@ export async function clearData(mode: Mode) {
   await db.withExclusiveTransactionAsync(async (tx) => {
     await tx.execAsync(`
       DELETE FROM entries; DELETE FROM batches; DELETE FROM accounts;
-      DELETE FROM plans; DELETE FROM category_rules;
+      DELETE FROM plans; DELETE FROM category_rules; DELETE FROM consents;
     `);
   });
 }
