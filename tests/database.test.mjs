@@ -46,7 +46,7 @@ test('SQLite: overlapping statements, mode isolation, atomic confirmation and un
     return adapter;
   } } });
   try {
-    const { previewStatement, confirmImport, readEntries, undoLatest } = await import('../src/database.ts');
+    const { previewStatement, confirmImport, readEntries, undoLatest, clearData } = await import('../src/database.ts');
     const preview = (source, mode = 'demo') => previewStatement(mode, parseStatement(source, 'csv'),
       createHash('sha256').update(source).digest('hex'), 'csv', 'Conta principal');
     const first = await preview(demoStatement);
@@ -110,6 +110,10 @@ test('SQLite: overlapping statements, mode isolation, atomic confirmation and un
     assert.equal((await readEntries('demo')).length, 9);
     await closeConsent(accountConsent.id, 'expire');
     await assert.rejects(syncConsent(accountConsent.id), /não está ativa/);
+    await clearData('demo');
+    assert.equal((await listConsents()).length, 0);
+    assert.equal((await readEntries('demo')).length, 0);
+    assert.equal((await readEntries('personal')).length, personal.length);
   } finally {
     handles.forEach((handle) => handle.close());
     await rm(directory, { recursive: true });
