@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test, { mock } from 'node:test';
 import { demoStatement, parseStatement } from '../src/statements.ts';
+import { invoices } from '../src/planning.ts';
+import { summarize } from '../src/finance.ts';
 
 test('SQLite: overlapping statements, mode isolation, atomic confirmation and undo', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nitida-test-'));
@@ -58,6 +60,24 @@ test('SQLite: overlapping statements, mode isolation, atomic confirmation and un
     const reopened = new DatabaseSync(join(directory, 'nitida-demo.db'));
     handles.push(reopened);
     assert.equal(reopened.prepare('SELECT COUNT(*) AS count FROM entries').get().count, 8);
+
+    const { addAccount, saveEntry } = await import('../src/workspace.ts');
+    await addAccount('personal', { name: 'Conta fictícia A', kind: 'conta', closing: null, due: null });
+    await addAccount('personal', { name: 'Conta fictícia B', kind: 'conta', closing: null, due: null });
+    await addAccount('personal', { name: 'Cartão fictício', kind: 'cartao', closing: 20, due: 5 });
+    const draft = { account: 'Conta fictícia A', target: 'Conta fictícia B', card: 'Cartão fictício',
+      category: '', remember: false, date: '2026-12-20', invoice: '2027-01-05', count: 1 };
+    await saveEntry('personal', { ...draft, kind: 'compra', description: 'Compra parcelada', cents: 36000, count: 3 });
+    await saveEntry('personal', { ...draft, kind: 'estorno', description: 'Estorno', cents: 3000 });
+    await saveEntry('personal', { ...draft, kind: 'transferencia', description: 'Aporte interno', cents: 50000 });
+    await saveEntry('personal', { ...draft, date: '2027-01-04', kind: 'pagamento', description: 'Pagamento de janeiro', cents: 9000 });
+    const personal = await readEntries('personal');
+    assert.deepEqual(invoices(personal).map(({ cents }) => cents), [0, 12000, 12000]);
+    assert.equal(summarize(personal, '2026-12').expense, 9000);
+    assert.equal(summarize(personal, '2027-01').expense, 12000);
+    assert.equal(summarize(personal, '2027-01').balance, -9000);
+    assert.equal(new Set(personal.filter(({ kind }) => kind === 'transferencia').map(({ transfer }) => transfer)).size, 1);
+    assert.equal((await readEntries('demo')).length, 8);
   } finally {
     handles.forEach((handle) => handle.close());
     await rm(directory, { recursive: true });
