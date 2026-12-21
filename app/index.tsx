@@ -107,6 +107,9 @@ export default function Home() {
     setExcluded(new Set(next.rows.filter((row) => row.status === 'review').map((row) => row.line)));
     setPreview(next);
   }
+  function importDemo() {
+    void perform(async () => openPreview(await prepare(mode, demoStatement, 'csv', 'Conta principal')));
+  }
   function selectMode(next: Mode) {
     setEntries([]);
     setWorkspace({ accounts: [], plans: [], rules: [] });
@@ -159,7 +162,8 @@ export default function Home() {
           void Storage.setItem('hidden', String(!hidden)).catch(() => {});
         }, false, false)}
       </View>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView key={preview ? 'preview' : editor ? 'editor' : showConnections ? 'connections' : detail ?? tab}
+        contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {copy(mode === 'demo' ? 'Demonstração · dados fictícios' : 'Base pessoal · neste aparelho', true)}
         {notice ? <Text accessibilityLiveRegion="polite" style={[styles.notice, { color: colors.ink, borderColor: colors.line }]}>{notice}</Text> : null}
         {preview ? <>
@@ -231,6 +235,8 @@ export default function Home() {
         </> : <>
           {title(tab)}
           {tab === 'Visão geral' && <>
+            {mode === 'demo' && entries.length === 0 && button('Importar extrato fictício', importDemo, true)}
+            {mode === 'demo' && entries.length === 0 && button('Abrir minha base pessoal', () => selectMode('personal'))}
             {card(<>
               {copy('Saldo registrado', true)}
               <Text style={[styles.amount, { color: colors.ink }]}>{money(totals.balance)}</Text>
@@ -246,8 +252,7 @@ export default function Home() {
               <View style={styles.flex}>{button('Receitas\n' + money(totals.income), () => setDetail('income'))}</View>
               <View style={styles.flex}>{button('Despesas\n' + money(totals.expense), () => setDetail('expense'))}</View>
             </View>
-            {mode === 'demo' && button('Importar extrato fictício', () => void perform(async () =>
-              openPreview(await prepare(mode, demoStatement, 'csv', 'Conta principal'))), true)}
+            {mode === 'demo' && entries.length > 0 && button('Importar extrato fictício', importDemo, true)}
             {button('Importar CSV ou OFX', () => setTab('Contas'), mode === 'personal')}
             {button('Lançar movimentação', () => setEditor('new'))}
             <Upcoming ui={workspaceUI} plans={workspace.plans} entries={entries} today={dateToday} />
