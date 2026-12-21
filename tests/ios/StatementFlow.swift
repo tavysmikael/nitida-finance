@@ -39,7 +39,7 @@ final class StatementFlow: XCTestCase {
     for id in ["entry-3", "entry-4"] {
       let row = app.descendants(matching: .any).matching(identifier: id).firstMatch
       XCTAssertTrue(row.exists, id)
-      XCTAssertTrue(row.staticTexts["Café da Praça"].firstMatch.exists, id)
+      XCTAssertTrue(row.label.contains("Café da Praça"), id)
     }
     capture("Despesas-do-periodo")
     app.terminate()

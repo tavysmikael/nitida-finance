@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Storage from 'expo-sqlite/kv-store';
@@ -28,6 +28,7 @@ const monthLabel = (value: string) =>
 
 export default function Home() {
   const dark = useColorScheme() === 'dark';
+  const { width } = useWindowDimensions();
   const colors = dark
     ? { bg: '#111814', card: '#1b2620', ink: '#f0f6ef', muted: '#a8b9ae', accent: '#bde99d', onAccent: '#172910', line: '#3c4d43' }
     : { bg: '#f4f7f0', card: '#ffffff', ink: '#18271f', muted: '#4e6256', accent: '#28593e', onAccent: '#ffffff', line: '#d9e4da' };
@@ -80,11 +81,13 @@ export default function Home() {
   const copy = (value: ReactNode, muted = false) => <Text style={[styles.copy, { color: muted ? colors.muted : colors.ink }]}>{value}</Text>;
   const title = (value: string) => <Text accessibilityRole="header" style={[styles.title, { color: colors.ink }]}>{value}</Text>;
   const card = (value: ReactNode) => <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.line }]}>{value}</View>;
-  const button = (label: string, action: () => void, primary = false, disabled = busy) => (
+  const button = (label: string, action: () => void, primary = false, disabled = busy, accessibilityLabel?: string) => (
     <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
+      accessibilityLabel={accessibilityLabel}
       onPress={action} style={[styles.button, { borderColor: colors.line,
         backgroundColor: primary ? colors.accent : colors.card, opacity: disabled ? 0.55 : 1 }]}>
-      <Text style={[styles.buttonText, { color: primary ? colors.onAccent : colors.ink }]}>{label}</Text>
+      <Text style={[styles.buttonText, accessibilityLabel ? styles.iconButton : undefined,
+        { color: primary ? colors.onAccent : colors.ink }]}>{label}</Text>
     </Pressable>
   );
   async function perform(action: () => Promise<void>) {
@@ -133,7 +136,11 @@ export default function Home() {
   function list(rows: StoredEntry[], displayCents = (entry: StoredEntry) => entry.cents, editable = false) {
     if (!rows.length) return copy('Nenhum lançamento neste recorte.', true);
     return rows.map((entry) => (
-      <View key={entry.id} testID={'entry-' + entry.id} style={[styles.row, { borderColor: colors.line }]}>
+      <View key={entry.id} testID={'entry-' + entry.id} accessible={!editable}
+        accessibilityLabel={!editable
+          ? [entry.description, dateLabel(entry.date), labels[entry.kind], money(displayCents(entry))].join(', ')
+          : undefined}
+        style={[styles.row, { borderColor: colors.line }]}>
         <View style={styles.flex}>{copy(entry.description)}{copy(dateLabel(entry.date) + ' · ' + labels[entry.kind], true)}</View>
         {copy(money(displayCents(entry)))}
         {editable && entry.kind !== 'transferencia' && button('Editar', () => setEditor(entry))}
@@ -243,10 +250,10 @@ export default function Home() {
               {copy(entries[0] ? 'Último lançamento em ' + dateLabel(entries[0].date) : 'Nenhum lançamento registrado', true)}
               {button('Ver composição do saldo', () => setDetail('balance'))}
             </>)}
-            <View style={[styles.metrics, { alignItems: 'center', flexWrap: 'wrap' }]}>
-              {button('Mês anterior', () => changeMonth(-1))}
-              {copy(monthLabel(month), true)}
-              {button('Mês seguinte', () => changeMonth(1))}
+            <View style={styles.period}>
+              {button('‹', () => changeMonth(-1), false, busy, 'Mês anterior')}
+              <Text style={[styles.periodLabel, { color: colors.muted }]}>{monthLabel(month)}</Text>
+              {button('›', () => changeMonth(1), false, busy, 'Mês seguinte')}
             </View>
             <View style={styles.metrics}>
               <View style={styles.flex}>{button('Receitas\n' + money(totals.income), () => setDetail('income'))}</View>
@@ -303,10 +310,10 @@ export default function Home() {
       </ScrollView>
       {!preview && !detail && !editor && !showConnections && <View style={[styles.tabs, { borderColor: colors.line }]}>
         {tabs.map((name) => (
-          <Pressable key={name} onPress={() => setTab(name)} disabled={busy} accessibilityRole="tab"
+          <Pressable key={name} onPress={() => setTab(name)} disabled={busy} accessibilityRole="tab" accessibilityLabel={name}
             accessibilityState={{ selected: tab === name, disabled: busy }} style={styles.tab}>
-            <Text style={{ color: tab === name ? colors.accent : colors.muted, textAlign: 'center',
-              fontWeight: tab === name ? '800' : '500' }}>{name}</Text>
+            <Text style={{ color: tab === name ? colors.accent : colors.muted, textAlign: 'center', fontSize: 12,
+              fontWeight: tab === name ? '800' : '500' }}>{name === 'Movimentações' && width < 450 ? 'Movimentos' : name}</Text>
           </Pressable>
         ))}
       </View>}
@@ -323,11 +330,14 @@ const styles = StyleSheet.create({
   content: { padding: 20, gap: 14, maxWidth: 680, alignSelf: 'center', width: '100%' },
   copy: { fontSize: 15, lineHeight: 22 },
   card: { padding: 16, borderWidth: 1, borderRadius: 20, gap: 10 },
-  button: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: 14 },
+  button: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: 14 },
   buttonText: { fontSize: 15, lineHeight: 22, fontWeight: '700' },
+  iconButton: { textAlign: 'center', fontSize: 24 },
   notice: { fontSize: 15, padding: 12, borderWidth: 1, borderRadius: 12 },
   input: { minHeight: 48, padding: 10, borderWidth: 1, borderRadius: 10, fontSize: 16 },
   metrics: { flexDirection: 'row', gap: 12 },
+  period: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  periodLabel: { flex: 1, textAlign: 'center', fontSize: 15, fontWeight: '600' },
   flex: { flex: 1 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   tabs: { flexDirection: 'row', borderTopWidth: 1, paddingHorizontal: 4 },
