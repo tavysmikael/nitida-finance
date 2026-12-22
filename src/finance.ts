@@ -18,7 +18,7 @@ export function validDate(date: string) {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
 
-export function summarize(entries: Entry[], month: string) {
+export function summarize<T extends Entry>(entries: T[], month: string) {
   const period = entries.filter((entry) => entry.date.startsWith(month + '-'));
   const incomeItems = period.filter((entry) => entry.kind === 'receita');
   const expenseItems = period.filter((entry) => ['despesa', 'compra', 'estorno'].includes(entry.kind));

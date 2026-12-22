@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Storage from 'expo-sqlite/kv-store';
@@ -7,8 +7,9 @@ import { clearData, confirmImport, readEntries, undoLatest, type Mode, type Prev
 import { chooseStatement, exportData, prepare } from '../src/files';
 import { kinds, summarize, type Entry, type Kind } from '../src/finance';
 import { demoStatement } from '../src/statements';
-import { AccountsPanel, EntryPanel, LinkPanel, PlanningPanel, Upcoming, type WorkspaceUI } from '../src/workspace-ui';
+import { AccountsPanel, EntryPanel, LinkPanel, PlanningPanel, SpendingBreakdown, Upcoming, type WorkspaceUI } from '../src/workspace-ui';
 import { readWorkspace } from '../src/workspace';
+import { ConnectionsPanel } from '../src/connections-ui';
 
 const tabs = ['Visão geral', 'Movimentações', 'Planejamento', 'Contas'] as const;
 type Tab = typeof tabs[number];
@@ -27,6 +28,7 @@ const monthLabel = (value: string) =>
 
 export default function Home() {
   const dark = useColorScheme() === 'dark';
+  const { width } = useWindowDimensions();
   const colors = dark
     ? { bg: '#111814', card: '#1b2620', ink: '#f0f6ef', muted: '#a8b9ae', accent: '#bde99d', onAccent: '#172910', line: '#3c4d43' }
     : { bg: '#f4f7f0', card: '#ffffff', ink: '#18271f', muted: '#4e6256', accent: '#28593e', onAccent: '#ffffff', line: '#d9e4da' };
@@ -44,6 +46,7 @@ export default function Home() {
   const [busy, setBusy] = useState(false);
   const [workspace, setWorkspace] = useState<Awaited<ReturnType<typeof readWorkspace>>>({ accounts: [], plans: [], rules: [] });
   const [editor, setEditor] = useState<StoredEntry | 'new'>();
+  const [showConnections, setShowConnections] = useState(false);
   const [monthOverride, setMonthOverride] = useState<string>();
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
 
@@ -78,11 +81,13 @@ export default function Home() {
   const copy = (value: ReactNode, muted = false) => <Text style={[styles.copy, { color: muted ? colors.muted : colors.ink }]}>{value}</Text>;
   const title = (value: string) => <Text accessibilityRole="header" style={[styles.title, { color: colors.ink }]}>{value}</Text>;
   const card = (value: ReactNode) => <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.line }]}>{value}</View>;
-  const button = (label: string, action: () => void, primary = false, disabled = busy) => (
+  const button = (label: string, action: () => void, primary = false, disabled = busy, accessibilityLabel?: string) => (
     <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
+      accessibilityLabel={accessibilityLabel}
       onPress={action} style={[styles.button, { borderColor: colors.line,
         backgroundColor: primary ? colors.accent : colors.card, opacity: disabled ? 0.55 : 1 }]}>
-      <Text style={[styles.buttonText, { color: primary ? colors.onAccent : colors.ink }]}>{label}</Text>
+      <Text style={[styles.buttonText, accessibilityLabel ? styles.iconButton : undefined,
+        { color: primary ? colors.onAccent : colors.ink }]}>{label}</Text>
     </Pressable>
   );
   async function perform(action: () => Promise<void>) {
@@ -105,6 +110,9 @@ export default function Home() {
     setExcluded(new Set(next.rows.filter((row) => row.status === 'review').map((row) => row.line)));
     setPreview(next);
   }
+  function importDemo() {
+    void perform(async () => openPreview(await prepare(mode, demoStatement, 'csv', 'Conta principal')));
+  }
   function selectMode(next: Mode) {
     setEntries([]);
     setWorkspace({ accounts: [], plans: [], rules: [] });
@@ -125,15 +133,17 @@ export default function Home() {
     setMonthOverride(new Date(Date.UTC(year, current - 1 + offset, 1)).toISOString().slice(0, 7));
   }
   const workspaceUI: WorkspaceUI = { copy, button, card, money, run: perform, colors, busy };
-  function list(rows: Entry[], displayCents = (entry: Entry) => entry.cents, editable = false) {
+  function list(rows: StoredEntry[], displayCents = (entry: StoredEntry) => entry.cents, editable = false) {
     if (!rows.length) return copy('Nenhum lançamento neste recorte.', true);
-    return rows.map((entry, index) => (
-      <View key={'id' in entry ? String(entry.id) : index}
-        testID={'id' in entry ? 'entry-' + String(entry.id) : undefined} style={[styles.row, { borderColor: colors.line }]}>
+    return rows.map((entry) => (
+      <View key={entry.id} testID={'entry-' + entry.id} accessible={!editable}
+        accessibilityLabel={!editable
+          ? [entry.description, dateLabel(entry.date), labels[entry.kind], money(displayCents(entry))].join(', ')
+          : undefined}
+        style={[styles.row, { borderColor: colors.line }]}>
         <View style={styles.flex}>{copy(entry.description)}{copy(dateLabel(entry.date) + ' · ' + labels[entry.kind], true)}</View>
         {copy(money(displayCents(entry)))}
-        {editable && 'id' in entry && entry.kind !== 'transferencia' &&
-          button('Editar', () => setEditor(entry as StoredEntry))}
+        {editable && entry.kind !== 'transferencia' && button('Editar', () => setEditor(entry))}
       </View>
     ));
   }
@@ -159,7 +169,8 @@ export default function Home() {
           void Storage.setItem('hidden', String(!hidden)).catch(() => {});
         }, false, false)}
       </View>
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView key={preview ? 'preview' : editor ? 'editor' : showConnections ? 'connections' : detail ?? tab}
+        contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {copy(mode === 'demo' ? 'Demonstração · dados fictícios' : 'Base pessoal · neste aparelho', true)}
         {notice ? <Text accessibilityLiveRegion="polite" style={[styles.notice, { color: colors.ink, borderColor: colors.line }]}>{notice}</Text> : null}
         {preview ? <>
@@ -210,6 +221,10 @@ export default function Home() {
             setTab('Visão geral');
             setNotice(selected.length + ' lançamentos importados.');
           }), true, busy || !selected.length || invalidKind)}
+        </> : showConnections && mode === 'demo' ? <>
+          {button('Voltar para Contas', () => setShowConnections(false))}
+          {title('Open Finance simulado')}
+          <ConnectionsPanel ui={workspaceUI} reload={reload} />
         </> : editor ? <>
           {title(editor === 'new' ? 'Nova movimentação' : 'Editar movimentação')}
           <EntryPanel ui={workspaceUI} accounts={workspace.accounts} mode={mode} today={dateToday}
@@ -223,26 +238,28 @@ export default function Home() {
               ? ' · despesas e compras, menos estornos. Exclui transferências e pagamentos de fatura.'
               : ' · apenas lançamentos classificados como receita.'), true)}
           {card(list(items[detail], detail === 'expense' ? (entry) => -entry.cents : undefined))}
+          {detail === 'expense' && <SpendingBreakdown ui={workspaceUI} entries={totals.expenseItems} accent={colors.accent} />}
         </> : <>
           {title(tab)}
           {tab === 'Visão geral' && <>
+            {mode === 'demo' && entries.length === 0 && button('Importar extrato fictício', importDemo, true)}
+            {mode === 'demo' && entries.length === 0 && button('Abrir minha base pessoal', () => selectMode('personal'))}
             {card(<>
               {copy('Saldo registrado', true)}
               <Text style={[styles.amount, { color: colors.ink }]}>{money(totals.balance)}</Text>
               {copy(entries[0] ? 'Último lançamento em ' + dateLabel(entries[0].date) : 'Nenhum lançamento registrado', true)}
               {button('Ver composição do saldo', () => setDetail('balance'))}
             </>)}
-            <View style={[styles.metrics, { alignItems: 'center', flexWrap: 'wrap' }]}>
-              {button('Mês anterior', () => changeMonth(-1))}
-              {copy(monthLabel(month), true)}
-              {button('Mês seguinte', () => changeMonth(1))}
+            <View style={styles.period}>
+              {button('‹', () => changeMonth(-1), false, busy, 'Mês anterior')}
+              <Text style={[styles.periodLabel, { color: colors.muted }]}>{monthLabel(month)}</Text>
+              {button('›', () => changeMonth(1), false, busy, 'Mês seguinte')}
             </View>
             <View style={styles.metrics}>
               <View style={styles.flex}>{button('Receitas\n' + money(totals.income), () => setDetail('income'))}</View>
               <View style={styles.flex}>{button('Despesas\n' + money(totals.expense), () => setDetail('expense'))}</View>
             </View>
-            {mode === 'demo' && button('Importar extrato fictício', () => void perform(async () =>
-              openPreview(await prepare(mode, demoStatement, 'csv', 'Conta principal'))), true)}
+            {mode === 'demo' && entries.length > 0 && button('Importar extrato fictício', importDemo, true)}
             {button('Importar CSV ou OFX', () => setTab('Contas'), mode === 'personal')}
             {button('Lançar movimentação', () => setEditor('new'))}
             <Upcoming ui={workspaceUI} plans={workspace.plans} entries={entries} today={dateToday} />
@@ -255,6 +272,7 @@ export default function Home() {
           {tab === 'Planejamento' && <PlanningPanel ui={workspaceUI} mode={mode} plans={workspace.plans}
             entries={entries} month={month} today={dateToday} reload={reload} />}
           {tab === 'Contas' && <>
+            {mode === 'demo' && button('Open Finance simulado', () => setShowConnections(true))}
             {card(<>
               {copy('Conta de destino')}
               {mode === 'demo' && copy('Use somente arquivos fictícios nesta base.', true)}
@@ -274,7 +292,9 @@ export default function Home() {
             ]))}
             {button('Exportar dados locais', () => Alert.alert('Exportar dados?', 'O arquivo pode conter informações financeiras. Escolha com cuidado onde salvar ou compartilhar.', [
               { text: 'Cancelar', style: 'cancel' },
-              { text: 'Exportar', onPress: () => void perform(() => exportData(mode)) },
+              { text: 'Exportar', onPress: () => void perform(async () => {
+                if (await exportData(mode)) setNotice('Exportação salva na pasta selecionada.');
+              }) },
             ]))}
             {button('Excluir dados desta base', () => Alert.alert('Excluir todos os lançamentos?', 'A outra base e as cópias exportadas não serão alteradas.', [
               { text: 'Cancelar', style: 'cancel' },
@@ -288,12 +308,12 @@ export default function Home() {
           </>}
         </>}
       </ScrollView>
-      {!preview && !detail && !editor && <View style={[styles.tabs, { borderColor: colors.line }]}>
+      {!preview && !detail && !editor && !showConnections && <View style={[styles.tabs, { borderColor: colors.line }]}>
         {tabs.map((name) => (
-          <Pressable key={name} onPress={() => setTab(name)} disabled={busy} accessibilityRole="tab"
+          <Pressable key={name} onPress={() => setTab(name)} disabled={busy} accessibilityRole="tab" accessibilityLabel={name}
             accessibilityState={{ selected: tab === name, disabled: busy }} style={styles.tab}>
-            <Text style={{ color: tab === name ? colors.accent : colors.muted, textAlign: 'center',
-              fontWeight: tab === name ? '800' : '500' }}>{name}</Text>
+            <Text style={{ color: tab === name ? colors.accent : colors.muted, textAlign: 'center', fontSize: 12,
+              fontWeight: tab === name ? '800' : '500' }}>{name === 'Movimentações' && width < 450 ? 'Movimentos' : name}</Text>
           </Pressable>
         ))}
       </View>}
@@ -310,11 +330,14 @@ const styles = StyleSheet.create({
   content: { padding: 20, gap: 14, maxWidth: 680, alignSelf: 'center', width: '100%' },
   copy: { fontSize: 15, lineHeight: 22 },
   card: { padding: 16, borderWidth: 1, borderRadius: 20, gap: 10 },
-  button: { minHeight: 48, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: 14 },
+  button: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 10, borderWidth: 1, borderRadius: 14 },
   buttonText: { fontSize: 15, lineHeight: 22, fontWeight: '700' },
+  iconButton: { textAlign: 'center', fontSize: 24 },
   notice: { fontSize: 15, padding: 12, borderWidth: 1, borderRadius: 12 },
   input: { minHeight: 48, padding: 10, borderWidth: 1, borderRadius: 10, fontSize: 16 },
   metrics: { flexDirection: 'row', gap: 12 },
+  period: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  periodLabel: { flex: 1, textAlign: 'center', fontSize: 15, fontWeight: '600' },
   flex: { flex: 1 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   tabs: { flexDirection: 'row', borderTopWidth: 1, paddingHorizontal: 4 },

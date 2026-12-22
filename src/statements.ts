@@ -53,6 +53,8 @@ export function parseStatement(input: string, format: 'csv' | 'ofx'): Statement 
       add(index + 2, date.trim(), description.trim(), amount.trim(), kind.trim(), id.trim());
     });
   } else {
+    const currency = /<CURDEF>\s*([^<\s]+)/i.exec(input)?.[1]?.toUpperCase();
+    if (currency && currency !== 'BRL') throw new Error('O extrato OFX deve estar em reais (BRL).');
     const list = /<BANKTRANLIST>([\s\S]*?)<\/BANKTRANLIST>/i.exec(input)?.[1];
     if (!/<OFX>/i.test(input) || !/<\/OFX>\s*$/i.test(input) || !list ||
         [...input.matchAll(/<BANKTRANLIST>/gi)].length !== 1) {

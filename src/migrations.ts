@@ -29,4 +29,13 @@ export const migrations = [
     ALTER TABLE entries ADD COLUMN transfer TEXT;
     ALTER TABLE entries ADD COLUMN series TEXT;
   `,
+  `
+    CREATE TABLE consents (
+      id INTEGER PRIMARY KEY, institution TEXT NOT NULL, accounts INTEGER NOT NULL,
+      transactions INTEGER NOT NULL, granted_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+      revoked_at TEXT, refreshed_at TEXT
+    );
+    ALTER TABLE accounts ADD COLUMN consent_id INTEGER REFERENCES consents(id);
+    ALTER TABLE entries ADD COLUMN consent_id INTEGER REFERENCES consents(id);
+  `,
 ];

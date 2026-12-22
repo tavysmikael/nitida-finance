@@ -8,10 +8,18 @@ import test, { mock } from 'node:test';
 import { demoStatement, parseStatement } from '../src/statements.ts';
 import { invoices } from '../src/planning.ts';
 import { summarize } from '../src/finance.ts';
+import { migrations } from '../src/migrations.ts';
+import { consentStatus, institutions } from '../src/connection-domain.ts';
 
 test('SQLite: overlapping statements, mode isolation, atomic confirmation and undo', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'nitida-test-'));
   const handles = [];
+  const legacy = new DatabaseSync(join(directory, 'nitida-demo.db'));
+  legacy.exec(migrations[0] + 'PRAGMA user_version = 1');
+  legacy.prepare(`
+    INSERT INTO entries (date, description, cents, kind, account) VALUES (?, ?, ?, ?, ?)
+  `).run('2026-11-22', 'Registro fictício anterior à migração', 500, 'receita', 'Conta anterior');
+  legacy.close();
   // The adapter executes the production schema and statements with Node's SQLite.
   mock.module('expo-sqlite', { exports: { openDatabaseAsync: async (name) => {
     const database = new DatabaseSync(join(directory, name));
@@ -38,12 +46,12 @@ test('SQLite: overlapping statements, mode isolation, atomic confirmation and un
     return adapter;
   } } });
   try {
-    const { previewStatement, confirmImport, readEntries, undoLatest } = await import('../src/database.ts');
+    const { previewStatement, confirmImport, readEntries, undoLatest, clearData } = await import('../src/database.ts');
     const preview = (source, mode = 'demo') => previewStatement(mode, parseStatement(source, 'csv'),
       createHash('sha256').update(source).digest('hex'), 'csv', 'Conta principal');
     const first = await preview(demoStatement);
     await confirmImport('demo', first, first.rows.map(({ entry }) => entry));
-    assert.equal((await readEntries('demo')).length, 8);
+    assert.equal((await readEntries('demo')).length, 9);
     assert.equal((await readEntries('personal')).length, 0);
     assert.equal((await preview(demoStatement)).alreadyImported, true);
     const overlap = await preview('data;descricao;valor;tipo;id\n' +
@@ -52,14 +60,15 @@ test('SQLite: overlapping statements, mode isolation, atomic confirmation and un
       '2026-12-05;Café da Praça;-24,00;despesa;');
     assert.deepEqual(overlap.rows.map(({ status }) => status), ['duplicate', 'new', 'review']);
     await assert.rejects(confirmImport('demo', overlap, [overlap.rows[1].entry, overlap.rows[0].entry]));
-    assert.equal((await readEntries('demo')).length, 8);
-    await confirmImport('demo', overlap, [overlap.rows[1].entry]);
     assert.equal((await readEntries('demo')).length, 9);
+    await confirmImport('demo', overlap, [overlap.rows[1].entry]);
+    assert.equal((await readEntries('demo')).length, 10);
     await undoLatest('demo');
-    assert.equal((await readEntries('demo')).length, 8);
+    assert.equal((await readEntries('demo')).length, 9);
     const reopened = new DatabaseSync(join(directory, 'nitida-demo.db'));
     handles.push(reopened);
-    assert.equal(reopened.prepare('SELECT COUNT(*) AS count FROM entries').get().count, 8);
+    assert.equal(reopened.prepare('SELECT COUNT(*) AS count FROM entries').get().count, 9);
+    assert.equal(reopened.prepare('SELECT kind FROM accounts WHERE name = ?').get('Conta anterior').kind, 'conta');
 
     const { addAccount, saveEntry } = await import('../src/workspace.ts');
     await addAccount('personal', { name: 'Conta fictícia A', kind: 'conta', closing: null, due: null });
@@ -77,7 +86,34 @@ test('SQLite: overlapping statements, mode isolation, atomic confirmation and un
     assert.equal(summarize(personal, '2027-01').expense, 12000);
     assert.equal(summarize(personal, '2027-01').balance, -9000);
     assert.equal(new Set(personal.filter(({ kind }) => kind === 'transferencia').map(({ transfer }) => transfer)).size, 1);
-    assert.equal((await readEntries('demo')).length, 8);
+    assert.equal((await readEntries('demo')).length, 9);
+
+    const { grantConsent, listConsents, syncConsent, closeConsent, removeConsentData } =
+      await import('../src/connections.ts');
+    await grantConsent(institutions[0], { accounts: true, transactions: true }, 7);
+    const [consent] = await listConsents();
+    assert.equal(consentStatus(consent, consent.granted_at), 'ativo');
+    await syncConsent(consent.id);
+    await syncConsent(consent.id);
+    assert.equal((await readEntries('demo')).length, 10);
+    assert.equal((await readEntries('personal')).length, personal.length);
+    await assert.rejects(syncConsent(consent.id, new Date(consent.expires_at)), /não está ativa/);
+    await closeConsent(consent.id, 'revoke');
+    await assert.rejects(syncConsent(consent.id), /não está ativa/);
+    assert.equal((await readEntries('demo')).length, 10);
+    await removeConsentData(consent.id);
+    assert.equal((await readEntries('demo')).length, 9);
+
+    await grantConsent(institutions[1], { accounts: true, transactions: false }, 1);
+    const [accountConsent] = await listConsents();
+    await syncConsent(accountConsent.id);
+    assert.equal((await readEntries('demo')).length, 9);
+    await closeConsent(accountConsent.id, 'expire');
+    await assert.rejects(syncConsent(accountConsent.id), /não está ativa/);
+    await clearData('demo');
+    assert.equal((await listConsents()).length, 0);
+    assert.equal((await readEntries('demo')).length, 0);
+    assert.equal((await readEntries('personal')).length, personal.length);
   } finally {
     handles.forEach((handle) => handle.close());
     await rm(directory, { recursive: true });
