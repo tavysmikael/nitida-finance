@@ -2,10 +2,13 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { Alert, Pressable, ScrollView, StyleSheet, Text, TextInput, View, useColorScheme } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import Storage from 'expo-sqlite/kv-store';
 import { clearData, confirmImport, readEntries, undoLatest, type Mode, type Preview, type StoredEntry } from '../src/database';
 import { chooseStatement, exportData, prepare } from '../src/files';
 import { kinds, summarize, type Entry, type Kind } from '../src/finance';
 import { demoStatement } from '../src/statements';
+import { AccountsPanel, EntryPanel, LinkPanel, PlanningPanel, Upcoming, type WorkspaceUI } from '../src/workspace-ui';
+import { readWorkspace } from '../src/workspace';
 
 const tabs = ['Visão geral', 'Movimentações', 'Planejamento', 'Contas'] as const;
 type Tab = typeof tabs[number];
@@ -33,22 +36,41 @@ export default function Home() {
   const [preview, setPreview] = useState<Preview>();
   const [excluded, setExcluded] = useState<Set<number>>(new Set());
   const [overrides, setOverrides] = useState<Record<number, Entry>>({});
+  const [typeLine, setTypeLine] = useState<number>();
   const [detail, setDetail] = useState<Detail>();
   const [hidden, setHidden] = useState(false);
   const [account, setAccount] = useState('Conta principal');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [workspace, setWorkspace] = useState<Awaited<ReturnType<typeof readWorkspace>>>({ accounts: [], plans: [], rules: [] });
+  const [editor, setEditor] = useState<StoredEntry | 'new'>();
+  const [monthOverride, setMonthOverride] = useState<string>();
+  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
-    readEntries(mode).then((rows) => { if (active) setEntries(rows); },
+    Promise.all([Storage.getItem('mode'), Storage.getItem('hidden')]).then(([savedMode, savedHidden]) => {
+      if (!active) return;
+      if (savedMode === 'personal') setMode('personal');
+      setHidden(savedHidden === 'true');
+    }, () => {}).finally(() => { if (active) setPreferencesLoaded(true); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!preferencesLoaded) return;
+    let active = true;
+    Promise.all([readEntries(mode), readWorkspace(mode)]).then(([rows, data]) => {
+      if (active) { setEntries(rows); setWorkspace(data); }
+    },
       () => { if (active) setNotice('Não foi possível abrir a base local.'); });
     return () => { active = false; };
-  }, [mode]);
+  }, [mode, preferencesLoaded]);
 
   const today = new Date();
   const localMonth = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0');
-  const month = entries[0]?.date.slice(0, 7) ?? (mode === 'demo' ? '2026-12' : localMonth);
+  const dateToday = localMonth + '-' + String(today.getDate()).padStart(2, '0');
+  const month = monthOverride ?? (mode === 'demo' ? '2026-12' : localMonth);
   const totals = summarize(entries, month);
   const values = { expense: totals.expense, income: totals.income, balance: totals.balance };
   const items = { expense: totals.expenseItems, income: totals.incomeItems, balance: totals.balanceItems };
@@ -79,22 +101,39 @@ export default function Home() {
   function openPreview(next: Preview | undefined) {
     if (!next) return;
     setOverrides({});
+    setTypeLine(undefined);
     setExcluded(new Set(next.rows.filter((row) => row.status === 'review').map((row) => row.line)));
     setPreview(next);
   }
   function selectMode(next: Mode) {
     setEntries([]);
+    setWorkspace({ accounts: [], plans: [], rules: [] });
     setMode(next);
+    setMonthOverride(undefined);
     setAccount('Conta principal');
     setNotice('');
     setTab('Visão geral');
+    void Storage.setItem('mode', next).catch(() => {});
   }
-  function list(rows: Entry[], displayCents = (entry: Entry) => entry.cents) {
+  async function reload() {
+    const [rows, data] = await Promise.all([readEntries(mode), readWorkspace(mode)]);
+    setEntries(rows);
+    setWorkspace(data);
+  }
+  function changeMonth(offset: number) {
+    const [year, current] = month.split('-').map(Number);
+    setMonthOverride(new Date(Date.UTC(year, current - 1 + offset, 1)).toISOString().slice(0, 7));
+  }
+  const workspaceUI: WorkspaceUI = { copy, button, card, money, run: perform, colors, busy };
+  function list(rows: Entry[], displayCents = (entry: Entry) => entry.cents, editable = false) {
     if (!rows.length) return copy('Nenhum lançamento neste recorte.', true);
     return rows.map((entry, index) => (
-      <View key={index} style={[styles.row, { borderColor: colors.line }]}>
+      <View key={'id' in entry ? String(entry.id) : index}
+        testID={'id' in entry ? 'entry-' + String(entry.id) : undefined} style={[styles.row, { borderColor: colors.line }]}>
         <View style={styles.flex}>{copy(entry.description)}{copy(dateLabel(entry.date) + ' · ' + labels[entry.kind], true)}</View>
         {copy(money(displayCents(entry)))}
+        {editable && 'id' in entry && entry.kind !== 'transferencia' &&
+          button('Editar', () => setEditor(entry as StoredEntry))}
       </View>
     ));
   }
@@ -104,12 +143,21 @@ export default function Home() {
     (cents > 0 && ['despesa', 'compra', 'pagamento'].includes(kind)) ||
     (cents < 0 && ['receita', 'estorno'].includes(kind)));
 
+  if (!preferencesLoaded) {
+    return <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]}>
+      <View style={styles.content}>{title('Nítida')}{copy('Abrindo os dados locais…', true)}</View>
+    </SafeAreaView>;
+  }
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]}>
       <StatusBar style={dark ? 'light' : 'dark'} />
       <View style={styles.brandRow}>
         <Text style={[styles.brand, { color: colors.accent }]}>Nítida</Text>
-        {button(hidden ? 'Mostrar valores' : 'Ocultar valores', () => setHidden(!hidden), false, false)}
+        {button(hidden ? 'Mostrar valores' : 'Ocultar valores', () => {
+          setHidden(!hidden);
+          void Storage.setItem('hidden', String(!hidden)).catch(() => {});
+        }, false, false)}
       </View>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         {copy(mode === 'demo' ? 'Demonstração · dados fictícios' : 'Base pessoal · neste aparelho', true)}
@@ -136,29 +184,36 @@ export default function Home() {
                   if (next.has(line)) next.delete(line); else next.add(line);
                   setExcluded(next);
                 })}
-                {button('Alterar tipo', () => Alert.alert('Tipo de lançamento', 'Selecione o tipo na ordem abaixo.', [
-                  { text: 'Cancelar', style: 'cancel' },
-                  { text: 'Próximo tipo', onPress: () => {
-                    const valid = kinds.filter((kind) => entry.cents > 0
-                      ? ['receita', 'estorno', 'transferencia'].includes(kind)
-                      : ['despesa', 'compra', 'pagamento', 'transferencia'].includes(kind));
-                    const kind = valid[(valid.indexOf(entry.kind) + 1) % valid.length];
+                {button(typeLine === line ? 'Fechar opções de tipo' : 'Alterar tipo', () =>
+                  setTypeLine(typeLine === line ? undefined : line))}
+                {typeLine === line && kinds.filter((kind) => entry.cents > 0
+                  ? ['receita', 'estorno', 'transferencia'].includes(kind)
+                  : ['despesa', 'compra', 'pagamento', 'transferencia'].includes(kind)).map((kind) =>
+                  <View key={kind}>{button(labels[kind], () => {
                     setOverrides({ ...overrides, [line]: { ...entry, kind } });
-                  } },
-                ]))}
+                    setTypeLine(undefined);
+                  }, kind === entry.kind)}</View>)}
               </>}
             </>)}</View>;
           })}
           {button('Confirmar importação (' + selected.length + ')', () => void perform(async () => {
             await confirmImport(mode, preview, selected.map((row) => {
               const entry = overrides[row.line] ?? row.entry;
-              return row.status === 'review' ? { ...entry, externalId: null } : entry;
+              return row.idConflict ? { ...entry, externalId: null } : entry;
             }));
             setPreview(undefined);
-            setEntries(await readEntries(mode));
+            await reload();
+            if (mode === 'personal') {
+              const mostRecent = selectedEntries.map((entry) => entry.date).sort().at(-1);
+              if (mostRecent) setMonthOverride(mostRecent.slice(0, 7));
+            }
             setTab('Visão geral');
             setNotice(selected.length + ' lançamentos importados.');
           }), true, busy || !selected.length || invalidKind)}
+        </> : editor ? <>
+          {title(editor === 'new' ? 'Nova movimentação' : 'Editar movimentação')}
+          <EntryPanel ui={workspaceUI} accounts={workspace.accounts} mode={mode} today={dateToday}
+            entry={editor === 'new' ? undefined : editor} close={() => setEditor(undefined)} reload={reload} />
         </> : detail ? <>
           {button('Voltar à visão geral', () => setDetail(undefined))}
           {title(detailTitles[detail])}
@@ -177,7 +232,11 @@ export default function Home() {
               {copy(entries[0] ? 'Último lançamento em ' + dateLabel(entries[0].date) : 'Nenhum lançamento registrado', true)}
               {button('Ver composição do saldo', () => setDetail('balance'))}
             </>)}
-            {copy(monthLabel(month), true)}
+            <View style={[styles.metrics, { alignItems: 'center', flexWrap: 'wrap' }]}>
+              {button('Mês anterior', () => changeMonth(-1))}
+              {copy(monthLabel(month), true)}
+              {button('Mês seguinte', () => changeMonth(1))}
+            </View>
             <View style={styles.metrics}>
               <View style={styles.flex}>{button('Receitas\n' + money(totals.income), () => setDetail('income'))}</View>
               <View style={styles.flex}>{button('Despesas\n' + money(totals.expense), () => setDetail('expense'))}</View>
@@ -185,23 +244,32 @@ export default function Home() {
             {mode === 'demo' && button('Importar extrato fictício', () => void perform(async () =>
               openPreview(await prepare(mode, demoStatement, 'csv', 'Conta principal'))), true)}
             {button('Importar CSV ou OFX', () => setTab('Contas'), mode === 'personal')}
+            {button('Lançar movimentação', () => setEditor('new'))}
+            <Upcoming ui={workspaceUI} plans={workspace.plans} entries={entries} today={dateToday} />
           </>}
-          {tab === 'Movimentações' && card(list(entries))}
-          {tab === 'Planejamento' && card(copy('Ainda não há projeções no painel. Os totais da visão geral consideram apenas os lançamentos registrados.'))}
+          {tab === 'Movimentações' && <>
+            {button('Lançar movimentação', () => setEditor('new'), true)}
+            {card(list(entries, undefined, true))}
+            <LinkPanel ui={workspaceUI} mode={mode} entries={entries} reload={reload} />
+          </>}
+          {tab === 'Planejamento' && <PlanningPanel ui={workspaceUI} mode={mode} plans={workspace.plans}
+            entries={entries} month={month} today={dateToday} reload={reload} />}
           {tab === 'Contas' && <>
             {card(<>
               {copy('Conta de destino')}
+              {mode === 'demo' && copy('Use somente arquivos fictícios nesta base.', true)}
               <TextInput accessibilityLabel="Nome da conta de destino" value={account} onChangeText={setAccount} maxLength={80}
                 style={[styles.input, { color: colors.ink, borderColor: colors.line }]} />
               {button('Escolher CSV ou OFX', () => void perform(async () => {
                 openPreview(await chooseStatement(mode, account.trim()));
               }), true, busy || !account.trim())}
             </>)}
+            <AccountsPanel ui={workspaceUI} accounts={workspace.accounts} mode={mode} reload={reload} />
             {button('Desfazer último lote', () => Alert.alert('Desfazer importação?', 'Apenas os lançamentos do último lote serão removidos.', [
               { text: 'Cancelar', style: 'cancel' },
               { text: 'Desfazer', style: 'destructive', onPress: () => void perform(async () => {
                 await undoLatest(mode);
-                setEntries(await readEntries(mode));
+                await reload();
               }) },
             ]))}
             {button('Exportar dados locais', () => Alert.alert('Exportar dados?', 'O arquivo pode conter informações financeiras. Escolha com cuidado onde salvar ou compartilhar.', [
@@ -212,7 +280,7 @@ export default function Home() {
               { text: 'Cancelar', style: 'cancel' },
               { text: 'Excluir', style: 'destructive', onPress: () => void perform(async () => {
                 await clearData(mode);
-                setEntries([]);
+                await reload();
               }) },
             ]))}
             {button(mode === 'demo' ? 'Abrir minha base pessoal' : 'Voltar à demonstração',
@@ -220,7 +288,7 @@ export default function Home() {
           </>}
         </>}
       </ScrollView>
-      {!preview && !detail && <View style={[styles.tabs, { borderColor: colors.line }]}>
+      {!preview && !detail && !editor && <View style={[styles.tabs, { borderColor: colors.line }]}>
         {tabs.map((name) => (
           <Pressable key={name} onPress={() => setTab(name)} disabled={busy} accessibilityRole="tab"
             accessibilityState={{ selected: tab === name, disabled: busy }} style={styles.tab}>
