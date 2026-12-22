@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "Nítida",
+    "slug": "nitida-finance",
+    "scheme": "nitida",
+    "userInterfaceStyle": "automatic",
+    "plugins": [
+      "expo-router",
+      "expo-sqlite",
+      "expo-sharing"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.nitida.finance"
+    },
+    "android": {
+      "package": "com.nitida.finance"
+    }
+  }
+}
