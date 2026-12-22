@@ -1,0 +1,6 @@
+data;descricao;valor;tipo;id
+2026-12-05;Café da Praça;-24,00;despesa;demo-3
+2026-12-05;Café da Praça;-24,00;despesa;demo-9
+2026-12-05;Café da Praça;-24,00;despesa;
+2026-12-30;Açougue;-78,00;despesa;demo-10
+2026-12-32;Data impossível;-1,00;despesa;demo-11

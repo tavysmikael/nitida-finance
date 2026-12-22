@@ -1,0 +1,36 @@
+# Nítida
+
+Organizador financeiro pessoal para iOS e Android, em português do Brasil e em reais. Esta entrega prioriza o fluxo de extrato offline, sem cadastro, servidor, sincronização ou serviço pago obrigatório.
+
+## Executar no macOS
+
+- Node 24 e npm. O [Expo SDK 58](https://docs.expo.dev/versions/v58.0.0/) usa React Native 0.88 e React 19.3; o lockfile fixa as versões resolvidas.
+- iOS: Xcode com runtime de simulador, ferramentas de linha de comando e CocoaPods. Se necessário, selecione o Xcode para a sessão com `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+- Android: Android Studio, SDK e emulador, JDK 17 e `ANDROID_HOME` configurado. Instale a platform/build tools solicitada pelo Gradle gerado pelo Expo.
+- `npm ci`; depois `npm run ios` ou `npm run android`. Esses comandos geram o projeto nativo local e iniciam o Metro. Para abrir no Xcode: `npx expo prebuild --platform ios`, `npx pod-install`, depois abra `ios/Nitida.xcworkspace` (ou o workspace único gerado em `ios/`), selecione um simulador e execute o scheme do app. Para validar sem Metro: `npx expo run:ios --configuration Release --no-bundler`.
+- APK de desenvolvimento: `npx expo prebuild --platform android`, depois `cd android && ./gradlew assembleDebug`. Saída: `android/app/build/outputs/apk/debug/app-debug.apk`. O APK debug usa Metro; para teste totalmente offline gere uma variante com bundle embarcado.
+
+## Roteiro do extrato fictício
+
+1. Na demonstração, toque em **Importar extrato fictício**. Confira as oito linhas, inclusive os dois cafés de R$ 24,00 com IDs distintos.
+2. Toque em **Confirmar importação (8)**. O painel mostra **R$ 324,90** de despesas e **R$ 4.800,00** de receitas em dezembro de 2026.
+3. Toque em **Despesas**. A lista contém R$ 186,90 + R$ 24,00 + R$ 24,00 + R$ 120,00 − R$ 30,00. Transferência e pagamento da fatura não entram nessa composição.
+4. Feche e reabra. Os lançamentos continuam na demonstração. Reabra o extrato: nenhuma linha estará elegível. Para testar sobreposição no seletor, use [extrato-sobreposto.csv](fixtures/extrato-sobreposto.csv) com a conta **Conta principal**: há uma duplicata, duas linhas novas, uma ambiguidade e uma data inválida.
+5. Importe [conta-reserva.ofx](fixtures/conta-reserva.ofx) com destino **Reserva** para registrar a outra ponta da transferência. Em **Contas**, é possível desfazer o último lote, exportar JSON local, excluir a base ativa ou alternar para a base pessoal. Para usar o seletor offline, copie antes os arquivos para armazenamento local do dispositivo.
+
+## Arquitetura e decisões
+
+- [Domínio](src/finance.ts): centavos inteiros com sinal de caixa; datas civis ISO sem conversão de fuso. O período do painel é o mês do lançamento mais recente. No saldo registrado entram receitas, despesas à vista, transferências e pagamentos; compras e estornos no cartão compõem despesas, não saldo de caixa. Nesse recorte, estorno é sempre de cartão, e o saldo parte de zero. A lista de composição vem da própria função que calcula os totais.
+- [Importadores](src/statements.ts): CSV UTF-8 com cabeçalho `data;descricao;valor;tipo;id`, separador `;`, data `AAAA-MM-DD`, sinal e duas casas decimais, descrição opcionalmente entre aspas e ID opcional. Tipos: `receita`, `despesa`, `transferencia`, `compra`, `pagamento` e `estorno`. OFX de conta em BRL com uma lista `BANKTRANLIST`, blocos `STMTTRN`, `DTPOSTED`, `TRNAMT`, `NAME` ou `MEMO`, e `FITID` quando presente. O tipo inferido no OFX precisa ser revisado. Use um nome estável por conta de origem. Outros dialetos, codificações e layouts de cartão não são garantidos.
+- [Persistência](src/database.ts): SQLite com versão de schema. O lote tem digest do conteúdo, formato, conta e data; o arquivo de origem não é armazenado. Uma reimportação idêntica é bloqueada por conta; IDs do extrato reconhecem sobreposição. Sem ID estável, semelhança só pede revisão. Itens com IDs diferentes continuam distintos mesmo com descrição, data e valor iguais. O desfazer afeta apenas linhas vinculadas ao último lote.
+- **Separação de dados:** demonstração e pessoal usam arquivos SQLite independentes. A base pessoal não recebe sementes sintéticas; alternar a interface não copia nem mescla dados.
+
+## Privacidade
+
+O banco guarda descrições, datas, valores, tipos, conta e identificadores de extrato no diretório privado do app. Não há criptografia independente do SQLite, senha do app ou promessa de proteção em aparelho comprometido. O sistema pode incluir dados em backups conforme sua configuração; exclusão lógica não equivale a apagamento físico. Importação e exportação usam cópias temporárias no cache, removidas ao sair da operação em condições normais. Interrupção abrupta pode deixar cópias transitórias. A ação de excluir não remove originais, backups nem exportações salvas em outros lugares. Não há analytics nem envio automático de dados.
+
+Antes de publicação: validar backup/restauração e proteção de arquivos nos dois sistemas, limpeza após interrupções, acessibilidade em aparelhos, limites reais dos formatos, política de privacidade e o processo de exclusão. Open Finance real fica fora do escopo: qualquer integração futura deve passar por participante autorizado e revisão regulatória (Banco Central), contratual, de segurança e de privacidade, com fontes oficiais atualizadas antes da implementação. O app não solicita credenciais bancárias.
+
+## Verificação
+
+`npm run lint`, `npm run typecheck` e `npm test`. Os testes exercitam domínio, CSV, OFX e SQL real via SQLite do Node (adaptador de teste, não o bridge nativo). O fluxo de integração verifica sobreposição, itens idênticos legítimos, rollback, desfazer, reabertura do banco e isolamento. Os resultados de build nativo e de execução em simulador são verificações distintas.
